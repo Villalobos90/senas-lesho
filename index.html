@@ -126,6 +126,7 @@ const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toU
 const LIBRO = { CM: 'Comuniquémonos Mejor', DL: 'Diccionario LESHO', GL: 'Glosario LESHO 2022' };
 const guarda = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
 const lee = k => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
+const DISP = lee('disp') || (() => { const d = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join(''); guarda('disp', d); return d; })();
 const repes = {};
 CAT.forEach(c => { const n = norm(c[1]).replace(/ \d+$/, ''); (repes[n] = repes[n] || []).push(c[0]); });
 let est = {}, filtro = 'faltan', tope = 60, actual = null, archivo = null, url = '', ocupado = false;
@@ -133,6 +134,7 @@ let est = {}, filtro = 'faltan', tope = 60, actual = null, archivo = null, url =
 const todas = () => { const hay = new Set(CAT.map(c => c[0])); return CAT.concat(Object.keys(est).filter(i => !hay.has(i)).map(i => [i, est[i][3] || i, '', 0, 'seña nueva', 1, ''])); };
 const estadoDe = i => (est[i] || [0, ''])[1];
 const texto = i => ({ a: 'Avatar listo', r: 'Hay que repetirla', v: (est[i] || [0])[0] === 1 ? '1 video' : (est[i] || [0])[0] + ' videos' }[estadoDe(i)] || '');
+const laGraba = i => { const q = (est[i] || [])[4]; return q && i !== apartada ? q : ''; };
 function detalle(c) {
   const varias = (repes[norm(c[1]).replace(/ \d+$/, '')] || []).length > 1;
   return [c[2] && `${LIBRO[c[2]]}, pág. ${c[3]}`, c[4], varias && c[2] && 'hay varias señas con esta palabra: haz la de esa página'].filter(Boolean).join(' · ');
@@ -147,7 +149,7 @@ function pintar() {
   $('lista').replaceChildren(...v.slice(0, tope).map(c => {
     const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('span'), m = document.createElement('small'), e = document.createElement('em');
     s.textContent = c[1]; m.textContent = [c[6], detalle(c)].filter(Boolean).join(' · '); s.append(m);
-    e.textContent = texto(c[0]); e.className = estadoDe(c[0]);
+    const q = laGraba(c[0]); e.textContent = q ? 'La graba ' + q : texto(c[0]); e.className = q ? 'v' : estadoDe(c[0]);
     b.append(s, e); b.onclick = () => abrir(c); li.append(b); return li;
   }));
   if (!v.length) { const li = document.createElement('li'); li.className = 'suave'; li.textContent = q ? 'No está. Puedes agregarla abajo.' : filtro === 'r' ? 'No hay señas por repetir.' : filtro === 'a' ? 'Todavía no hay avatares listos.' : 'No falta ninguna.'; $('lista').append(li); }
@@ -157,6 +159,34 @@ async function cargar() { try { est = await gs('estados'); } catch (e) { $('cuan
   if (ABRIR === 'nueva') { if (!$('d').open) abrir(null); return; }
   if (ABRIR && !$('d').open) { const c = todas().find(x => x[0] === ABRIR || norm(x[1]) === norm(ABRIR)); if (c) abrir(c); else { $('buscar').value = ABRIR; pintar(); abrir(null); } } }
 
+// ---------- Apartar la seña mientras se graba ----------
+let apartada = '', latido = 0, insistio = '';
+function cual() { // [id, palabra] de lo que se va a grabar
+  if (actual) return [actual[0], actual[1]];
+  const p = $('palabra').value.trim(); if (!norm(p)) { falla('Escribe qué seña es.'); $('palabra').focus(); return null; }
+  const ya = CAT.find(c => norm(c[1]) === norm(p)); return [ya ? ya[0] : 'nueva_' + norm(p).slice(0, 50), p];
+}
+async function apartar() {
+  const c = cual(); if (!c) return false;
+  const [i, p] = c, dato = { i, p, quien: $('quien').value.trim() || lee('quien'), disp: DISP };
+  if (apartada && apartada !== i) liberar();
+  let r; try { r = await gs('apartar', dato); } catch (_) { return true; } // sin conexión no se frena la grabación
+  if (!$('d').open || (cual() || [])[0] !== i) { if (r.libre) gs('soltarSena', dato).catch(() => {}); return false; }
+  if (!r.libre) { falla(`${r.quien || 'Otra persona'} está grabando esta seña ahora. Elige otra, o prueba en ${r.min} min.`); return false; }
+  apartada = i; clearInterval(latido); latido = setInterval(() => gs('apartar', dato).catch(() => {}), 6 * 60000);
+  if (r.videos && estadoDe(i) !== 'r' && insistio !== i) { insistio = i; falla('Esta seña ya tiene un video esperando. Puedes elegir otra; si quieres mandar uno más, toca otra vez.'); return 'ya'; }
+  return true;
+}
+function liberar() {
+  clearInterval(latido); if (!apartada) return;
+  const a = { i: apartada, disp: DISP }; apartada = '';
+  if (window.google && google.script) gs('soltarSena', a).catch(() => {});
+  else navigator.sendBeacon(NUBE, new Blob([JSON.stringify({ fn: 'soltarSena', k: K, args: [a] })], { type: 'text/plain' }));
+}
+addEventListener('pagehide', liberar);
+async function refrescar() { if (document.hidden || $('d').open || ocupado) return; try { est = await gs('estados'); if (!$('d').open) pintar(); } catch (_) {} }
+document.addEventListener('visibilitychange', refrescar); setInterval(refrescar, 60000);
+
 function abrir(c) {
   actual = c; soltar();
   const e = c && estadoDe(c[0]);
@@ -164,6 +194,7 @@ function abrir(c) {
   $('dn').textContent = c ? [c[6], detalle(c)].filter(Boolean).join(' · ') : '';
   $('pNueva').hidden = !!c; $('palabra').value = c ? '' : $('buscar').value;
   $('rep').hidden = e !== 'r'; $('rep').textContent = 'Hay que repetirla. ' + ((c && est[c[0]] || [])[2] || '');
+  insistio = '';
   $('hacer').hidden = false; $('hecho').hidden = $('subiendo').hidden = $('error').hidden = true;
   $('muestra').hidden = true; $('muestra').removeAttribute('src');
   if (e === 'a') {
@@ -178,7 +209,9 @@ function abrir(c) {
 function soltar() { cerrarCamara(); archivo = null; if (url) URL.revokeObjectURL(url); url = ''; $('previa').removeAttribute('src'); $('envio').hidden = true; $('grabar').textContent = actual && estadoDe(actual[0]) === 'a' ? 'Grabar una versión mejor' : 'Grabar video'; $('grabar').classList.add('pri'); }
 function falla(t) { $('error').textContent = t; $('error').hidden = false; $('error').scrollIntoView({ block: 'nearest' }); }
 function elegido(ev) {
-  const f = ev.target.files[0]; ev.target.value = ''; if (f) usar(f);
+  const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+  usar(f); if (!archivo) return;
+  const mio = archivo; apartar().then(ok => { if (!ok && archivo === mio && $('d').open) { const t = $('error').textContent; soltar(); if (t) falla(t); } });
 }
 function usar(f) {
   $('error').hidden = true; soltar();
@@ -195,11 +228,8 @@ const b64 = blob => new Promise((ok, mal) => { const r = new FileReader(); r.onl
 async function enviar() {
   if (ocupado || !archivo) return;
   $('error').hidden = true;
-  let i = actual && actual[0], p = actual && actual[1];
-  if (!actual) {
-    p = $('palabra').value.trim(); if (!norm(p)) { falla('Escribe qué seña es.'); $('palabra').focus(); return; }
-    const ya = CAT.find(c => norm(c[1]) === norm(p)); i = ya ? ya[0] : 'nueva_' + norm(p).slice(0, 50);
-  }
+  const c = cual(); if (!c) return;
+  const [i, p] = c;
   if (!$('quien').value.trim()) { falla('Escribe tu nombre.'); $('quien').focus(); return; }
   if (!$('permiso').checked) { falla('Marca la casilla del permiso para poder enviarlo.'); return; }
   guarda('quien', $('quien').value.trim());
@@ -212,7 +242,7 @@ async function enviar() {
       avance(100 * Math.min(1, (a + s.trozo) / f.size));
     }
     const x = est[i] || [0, '', '', p]; est[i] = [x[0] + 1, x[1] === 'a' ? 'a' : 'v', '', p];
-    $('subiendo').hidden = true; $('hecho').hidden = false; soltar(); pintar();
+    $('subiendo').hidden = true; $('hecho').hidden = false; liberar(); soltar(); pintar();
   } catch (e) { $('subiendo').hidden = true; $('hacer').hidden = false; falla(String(e.message || e).replace(/^.*?Error:\s*/, '')); }
   ocupado = false;
 }
@@ -276,11 +306,16 @@ async function empezar() {
   }, 200);
 }
 $('empezar').onclick = empezar; $('sinCam').onclick = cerrarCamara;
-$('grabar').onclick = () => window.google && google.script ? $('fCam').click() : abrirCamara(); $('elegir').onclick = () => $('fGal').click();
+$('grabar').onclick = async () => {
+  if (window.google && google.script) { $('fCam').click(); return; }
+  const b = $('grabar'), t = b.textContent; $('error').hidden = true; b.disabled = true; b.textContent = 'Un momento…';
+  let ok; try { ok = await apartar(); } finally { b.disabled = false; b.textContent = t; }
+  if (ok === true) abrirCamara();
+}; $('elegir').onclick = () => { if (cual()) $('fGal').click(); };
 $('permiso').onchange = () => { $('error').hidden = true; }; $('fCam').onchange = $('fGal').onchange = elegido; $('enviar').onclick = enviar;
 $('cerrar').onclick = $('fin').onclick = cerrar; $('d').addEventListener('cancel', e => { if (ocupado) e.preventDefault(); });
-$('d').addEventListener('close', soltar);
-$('sig').onclick = () => { const s = todas().find(c => !estadoDe(c[0])); s ? abrir(s) : cerrar(); };
+$('d').addEventListener('close', () => { liberar(); soltar(); });
+$('sig').onclick = () => { const s = todas().find(c => !estadoDe(c[0]) && !laGraba(c[0])); s ? abrir(s) : cerrar(); };
 $('nueva').onclick = () => abrir(null);
 $('buscar').oninput = () => { tope = 60; pintar(); }; $('mas').onclick = () => { tope += 60; pintar(); };
 document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filtro = b.dataset.f; tope = 60; $('buscar').value = ''; document.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); pintar(); });
