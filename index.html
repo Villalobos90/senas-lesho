@@ -47,6 +47,9 @@
   #vivo { transform:scaleX(-1); max-height:60vh; }
   #cuenta3 { position:absolute; inset:0; display:grid; place-items:center; font-size:120px; color:#fff; text-shadow:0 2px 14px #000; pointer-events:none; }
   #rec { position:absolute; left:12px; top:12px; background:var(--rojo); color:#fff; font-weight:700; padding:4px 12px; border-radius:20px; } #rec i { font-style:normal; }
+  #yMarco { width:100%; aspect-ratio:16/9; max-height:46vh; border:0; border-radius:14px; background:var(--tinta); display:block; }
+  .par { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .par button { width:100%; margin-top:6px; padding:8px; }
   .check { display:flex; gap:12px; align-items:flex-start; font-weight:400; }
   .check input { width:26px; height:26px; flex:none; margin:0; }
   .grande { width:100%; min-height:58px; font-size:19px; }
@@ -93,13 +96,26 @@
       </div>
       <button class="pri grande" id="grabar">Grabar video</button>
       <button id="elegir">Elegir un video que ya tengo</button>
+      <button id="youtube">Pegar un enlace de YouTube</button>
+      <div id="pYt" class="cuerpo" style="padding:0" hidden>
+        <div><label for="yUrl">Enlace de YouTube</label><input type="text" id="yUrl" inputmode="url" maxlength="300" autocomplete="off" placeholder="https://youtu.be/…"></div>
+        <div id="yCorte" class="cuerpo" style="padding:0" hidden>
+          <iframe id="yMarco" title="Video de YouTube" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+          <p class="suave">Marca solo la seña: dónde empieza y dónde termina (máximo 20 segundos).</p>
+          <div class="par">
+            <div><label for="yIni">Empieza</label><input type="text" id="yIni" inputmode="text" maxlength="8" autocomplete="off" placeholder="0:00"><button id="yAquiI">Empieza aquí</button></div>
+            <div><label for="yFin">Termina</label><input type="text" id="yFin" inputmode="text" maxlength="8" autocomplete="off" placeholder="0:05"><button id="yAquiF">Termina aquí</button></div>
+          </div>
+          <button id="yVer">Ver solo ese pedazo</button>
+        </div>
+      </div>
       <input type="file" id="fCam" accept="video/*" capture="user" hidden>
       <input type="file" id="fGal" accept="video/*" hidden>
       <div id="envio" class="cuerpo" style="padding:0" hidden>
         <video id="previa" controls muted playsinline></video>
         <p id="ePrevia" class="suave" hidden></p>
         <div><label for="quien">Tu nombre</label><input type="text" id="quien" maxlength="40" autocomplete="name"></div>
-        <label class="check"><input type="checkbox" id="permiso"><span>Soy mayor de edad, salgo yo en el video y doy permiso para usarlo para hacer el avatar. Mi video no se publica.</span></label>
+        <label class="check"><input type="checkbox" id="permiso"><span id="tPermiso">Soy mayor de edad, salgo yo en el video y doy permiso para usarlo para hacer el avatar. Mi video no se publica.</span></label>
         <button class="pri grande" id="enviar">Enviar</button>
       </div>
     </div>
@@ -129,7 +145,7 @@ const lee = k => { try { return localStorage.getItem(k) || ''; } catch (_) { ret
 const DISP = lee('disp') || (() => { const d = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join(''); guarda('disp', d); return d; })();
 const repes = {};
 CAT.forEach(c => { const n = norm(c[1]).replace(/ \d+$/, ''); (repes[n] = repes[n] || []).push(c[0]); });
-let est = {}, filtro = 'faltan', tope = 60, actual = null, archivo = null, url = '', ocupado = false;
+let est = {}, enlace = '', filtro = 'faltan', tope = 60, actual = null, archivo = null, url = '', ocupado = false;
 
 const todas = () => { const hay = new Set(CAT.map(c => c[0])); return CAT.concat(Object.keys(est).filter(i => !hay.has(i)).map(i => [i, est[i][3] || i, '', 0, 'seña nueva', 1, ''])); };
 const estadoDe = i => (est[i] || [0, ''])[1];
@@ -206,7 +222,7 @@ function abrir(c) {
   if (!$('d').open) $('d').showModal();
   $('d').scrollTop = 0;
 }
-function soltar() { cerrarCamara(); archivo = null; if (url) URL.revokeObjectURL(url); url = ''; $('previa').removeAttribute('src'); $('envio').hidden = true; $('grabar').textContent = actual && estadoDe(actual[0]) === 'a' ? 'Grabar una versión mejor' : 'Grabar video'; $('grabar').classList.add('pri'); }
+function soltar() { cerrarCamara(); cerrarYt(); archivo = null; $('previa').hidden = false; if (url) URL.revokeObjectURL(url); url = ''; $('previa').removeAttribute('src'); $('envio').hidden = true; $('grabar').textContent = actual && estadoDe(actual[0]) === 'a' ? 'Grabar una versión mejor' : 'Grabar video'; $('grabar').classList.add('pri'); }
 function falla(t) { $('error').textContent = t; $('error').hidden = false; $('error').scrollIntoView({ block: 'nearest' }); }
 function elegido(ev) {
   const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
@@ -226,20 +242,24 @@ function usar(f) {
 }
 const b64 = blob => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => mal(new Error('No se pudo leer el video.')); r.readAsDataURL(blob); });
 async function enviar() {
-  if (ocupado || !archivo) return;
+  if (ocupado || !(archivo || enlace)) return;
   $('error').hidden = true;
   const c = cual(); if (!c) return;
   const [i, p] = c;
+  const corte = enlace ? tramo() : null; if (enlace && !corte) return;
   if (!$('quien').value.trim()) { falla('Escribe tu nombre.'); $('quien').focus(); return; }
   if (!$('permiso').checked) { falla('Marca la casilla del permiso para poder enviarlo.'); return; }
   guarda('quien', $('quien').value.trim());
   ocupado = true; $('hacer').hidden = true; $('subiendo').hidden = false; avance(0);
   try {
+    if (enlace) { $('pct').textContent = 'Enviando el enlace…'; await gs('enviarEnlace', { i, p, quien: $('quien').value.trim(), permiso: true, yt: enlace, ini: corte[0], fin: corte[1] }); avance(100); }
+    else {
     const f = archivo, mime = /^video\//.test(f.type) ? f.type.split(';')[0] : 'video/mp4';
     const s = await gs('iniciarSubida', { i, p, quien: $('quien').value.trim(), permiso: true, bytes: f.size, mime });
     for (let a = 0; a < f.size; a += s.trozo) {
       await gs('subirTrozo', s.ficha, a, await b64(f.slice(a, a + s.trozo)));
       avance(100 * Math.min(1, (a + s.trozo) / f.size));
+    }
     }
     const x = est[i] || [0, '', '', p]; est[i] = [x[0] + 1, x[1] === 'a' ? 'a' : 'v', '', p];
     $('subiendo').hidden = true; $('hecho').hidden = false; liberar(); soltar(); pintar();
@@ -248,6 +268,52 @@ async function enviar() {
 }
 function avance(n) { $('prog').value = n; $('pct').textContent = `Enviando… ${Math.round(n)}%`; }
 const cerrar = () => { if (!ocupado) { cerrarCamara(); $('d').close(); } };
+
+// ---------- Enlace de YouTube ----------
+const PERMISO = $('tPermiso').textContent, PERMISO_YT = 'Salgo yo en el video, o tengo permiso de quien lo hizo para usarlo. Solo se copia el movimiento para el avatar; el video no se publica.';
+let yAhora = 0, yDura = 0, yLatido = 0;
+function idYoutube(t) {
+  let u; try { u = new URL(/^https?:/i.test(t.trim()) ? t.trim() : 'https://' + t.trim()); } catch (_) { return null; }
+  const h = u.hostname.replace(/^(www|m|music)\./, ''), r = u.pathname.split('/');
+  const id = h === 'youtu.be' ? r[1] : /^youtube(-nocookie)?\.com$/.test(h) ? (/^(shorts|embed|live|v)$/.test(r[1]) ? r[2] : u.searchParams.get('v')) : '';
+  if (!/^[\w-]{11}$/.test(id || '')) return null;
+  const m = String(u.searchParams.get('t') || u.searchParams.get('start') || '').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+  return { id, t: m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0 };
+}
+const aReloj = s => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0').replace(/\.0$/, '');
+function aSegundos(t) { t = t.trim().replace(',', '.'); return /^(\d+:){0,2}\d+(\.\d+)?$/.test(t) ? t.split(':').reduce((a, x) => a * 60 + Number(x), 0) : NaN; }
+function orden(func, ...args) { const w = $('yMarco').contentWindow; if (w && enlace) w.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube-nocookie.com'); }
+function verYt(ini, fin) {
+  yAhora = ini || 0;
+  $('yMarco').src = `https://www.youtube-nocookie.com/embed/${enlace}?enablejsapi=1&playsinline=1&rel=0&origin=${encodeURIComponent(location.origin)}&start=${Math.floor(ini || 0)}` + (fin ? `&end=${Math.ceil(fin)}&autoplay=1&mute=1` : '');
+}
+$('yMarco').onload = () => { clearInterval(yLatido); let n = 0; yLatido = setInterval(() => { const w = $('yMarco').contentWindow; if (!enlace || ++n > 20) return clearInterval(yLatido); w.postMessage(JSON.stringify({ event: 'listening', id: 1 }), 'https://www.youtube-nocookie.com'); }, 500); };
+addEventListener('message', e => {
+  if (e.origin !== 'https://www.youtube-nocookie.com' || e.source !== $('yMarco').contentWindow) return;
+  let d; try { d = JSON.parse(e.data); } catch (_) { return; }
+  const i = d && d.info; if (!i || typeof i !== 'object') return;
+  if (typeof i.currentTime === 'number') yAhora = i.currentTime;
+  if (i.duration > 0) { yDura = i.duration; if (yDura <= 20 && !$('yFin').value) { if (!$('yIni').value) $('yIni').value = '0:00'; $('yFin').value = aReloj(Math.floor(yDura * 10) / 10); } }
+});
+function tramo() {
+  const a = aSegundos($('yIni').value), b = aSegundos($('yFin').value);
+  const m = isNaN(a) || isNaN(b) ? 'Marca dónde empieza y dónde termina la seña. Ejemplo: 0:12 y 0:16.' : b - a < 0.5 ? 'El final tiene que ir después del principio.' : b - a > 20 ? 'El pedazo dura más de 20 segundos. Marca solo una seña.' : yDura && a >= yDura ? 'El video es más corto que eso.' : '';
+  if (m) { falla(m); return null; }
+  return [a, yDura ? Math.min(b, yDura) : b];
+}
+function cerrarYt() { enlace = ''; yDura = yAhora = 0; clearInterval(yLatido); $('yMarco').removeAttribute('src'); $('pYt').hidden = $('yCorte').hidden = true; $('youtube').hidden = false; $('yUrl').value = $('yIni').value = $('yFin').value = ''; $('tPermiso').textContent = PERMISO; $('permiso').checked = false; }
+$('youtube').onclick = () => { $('error').hidden = true; if (!cual()) return; soltar(); $('pYt').hidden = false; $('youtube').hidden = true; $('yUrl').focus(); };
+$('yUrl').oninput = () => {
+  $('error').hidden = true; const t = $('yUrl').value, y = idYoutube(t);
+  if (!y) { enlace = ''; $('yMarco').removeAttribute('src'); $('yCorte').hidden = $('envio').hidden = true; if (t.trim().length > 12) falla('Ese no parece un enlace de un video de YouTube.'); return; }
+  if (y.id === enlace) return;
+  enlace = y.id; yDura = 0; $('yIni').value = y.t ? aReloj(y.t) : ''; $('yFin').value = '';
+  $('yCorte').hidden = $('envio').hidden = false; $('previa').hidden = $('ePrevia').hidden = true; $('tPermiso').textContent = PERMISO_YT; verYt(y.t);
+  apartar().then(ok => { if (!ok && enlace === y.id && $('d').open) { const m = $('error').textContent; soltar(); if (m) falla(m); } });
+};
+$('yAquiI').onclick = () => { $('error').hidden = true; $('yIni').value = aReloj(yAhora); };
+$('yAquiF').onclick = () => { $('error').hidden = true; $('yFin').value = aReloj(yAhora); orden('pauseVideo'); };
+$('yVer').onclick = () => { $('error').hidden = true; const c = tramo(); if (c) verYt(c[0], c[1]); };
 
 // ---------- Grabar aquí mismo ----------
 let flujo = null, grabadora = null, pasoCam = 0;
