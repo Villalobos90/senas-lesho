@@ -26,7 +26,7 @@
   .cuenta i b { display:block; height:100%; width:0; background:var(--piel); }
   .filtros { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
   .filtros button { padding:8px 4px; }
-  .filtros [aria-pressed=true] { background:var(--marino); color:#fff; border-color:var(--marino); }
+  .filtros [aria-pressed=true], #bFrases[aria-pressed=true] { background:var(--marino); color:#fff; border-color:var(--marino); }
   #lista { list-style:none; margin:0; padding:0; }
   #lista button { width:100%; border:0; border-bottom:1px solid var(--linea); border-radius:0; display:flex; align-items:center; gap:12px; text-align:left; padding:12px 4px; }
   #lista span { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -46,6 +46,7 @@
   #visor { position:relative; }
   #vivo { transform:scaleX(-1); max-height:60vh; }
   #cuenta3 { position:absolute; inset:0; display:grid; place-items:center; font-size:120px; color:#fff; text-shadow:0 2px 14px #000; pointer-events:none; }
+  #guion { position:absolute; left:0; right:0; bottom:0; padding:10px 12px; background:rgba(20,35,58,.78); color:#fff; font-size:20px; line-height:1.3; text-align:center; border-radius:0 0 14px 14px; pointer-events:none; }
   #rec { position:absolute; left:12px; top:12px; background:var(--rojo); color:#fff; font-weight:700; padding:4px 12px; border-radius:20px; } #rec i { font-style:normal; }
   #yMarco { width:100%; aspect-ratio:16/9; max-height:46vh; border:0; border-radius:14px; background:var(--tinta); display:block; }
   .par { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -65,11 +66,13 @@
   </div>
   <div class="cuenta"><span id="cuantas">Cargando…</span><i><b id="barra"></b></i></div>
   <input type="search" id="buscar" placeholder="Buscar una seña" aria-label="Buscar una seña">
+  <button id="bFrases" data-f="frases" aria-pressed="false">⚡ Frases rápidas (la frase entera)</button>
   <div class="filtros" role="group" aria-label="Qué señas ver">
     <button data-f="faltan" aria-pressed="true">Faltan</button>
     <button data-f="r" aria-pressed="false">Repetir</button>
     <button data-f="a" aria-pressed="false">Listas</button>
   </div>
+  <button class="pri grande" id="seguidas" hidden>Grabar las que faltan, una tras otra</button>
   <ul id="lista"></ul>
   <button id="mas" hidden>Ver más</button>
   <button id="nueva">Agregar una seña que no está</button>
@@ -83,14 +86,20 @@
     <div id="pNueva" hidden><label for="palabra">¿Qué seña es?</label><input type="text" id="palabra" maxlength="50" autocomplete="off"></div>
     <video id="muestra" loop muted playsinline hidden></video>
     <div id="hacer" class="cuerpo" style="padding:0">
-      <ol>
+      <ol id="pasosFrase" hidden>
+        <li>Apoya el teléfono. Que se vean la cabeza, los codos y las manos. Usa mangas cortas o lisas.</li>
+        <li>Mucha luz de frente y fondo liso: así las manos no salen borrosas.</li>
+        <li>Empieza y termina con los brazos abajo.</li>
+        <li>Haz la frase entera, seguida, sin bajar las manos entre una seña y otra. La cara también cuenta.</li>
+      </ol>
+      <ol id="pasosSena">
         <li>Apoya el teléfono. Que se vean la cabeza, los codos y las manos.</li>
         <li>Fondo liso y buena luz.</li>
         <li>Empieza con las manos quietas frente al pecho.</li>
         <li>Haz la seña una sola vez y vuelve a dejar las manos quietas.</li>
       </ol>
       <div id="camara" class="cuerpo" style="padding:0" hidden>
-        <div id="visor"><video id="vivo" muted playsinline></video><b id="cuenta3" aria-live="assertive"></b><span id="rec" hidden>● <i id="seg">0</i> s</span></div>
+        <div id="visor"><video id="vivo" muted playsinline></video><b id="guion" hidden></b><b id="cuenta3" aria-live="assertive"></b><span id="rec" hidden>● <i id="seg">0</i> s</span></div>
         <button class="pri grande" id="empezar">Empezar</button>
         <button id="sinCam">Cancelar</button>
       </div>
@@ -143,11 +152,53 @@ const LIBRO = { CM: 'Comuniquémonos Mejor', DL: 'Diccionario LESHO', GL: 'Glosa
 const guarda = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
 const lee = k => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
 const DISP = lee('disp') || (() => { const d = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join(''); guarda('disp', d); return d; })();
+// Frases enteras (botones y preguntas ya armadas de la app). Se graban seguidas; el id es el que buscará la app
+const FRASES = [
+  ["frase_PELIGRO_SALGA_RAPIDO","¡Peligro! Salga rápido.","",0,"Urgente",1,"PELIGRO · TU · SALIR · RÁPIDO"],
+  ["frase_ESTA_BIEN","¿Está bien?","",0,"Urgente",1,"TU · BIEN (cejas arriba: sí o no)"],
+  ["frase_ESTA_HERIDO","¿Está herido?","",0,"Urgente",1,"TU · HERIDO (cejas arriba: sí o no)"],
+  ["frase_TRANQUILO_LA_AMBULANCIA_YA_VIENE","Tranquilo, la ambulancia ya viene.","",0,"Urgente",1,"TRANQUILO · AMBULANCIA · VENIR"],
+  ["frase_LA_POLICIA_YA_VIENE","La policía ya viene.","",0,"Urgente",1,"POLICÍA · VENIR"],
+  ["frase_LLAMO_A_SU_FAMILIA","¿Llamo a su familia?","",0,"Urgente",1,"TUYO · FAMILIA · YO · LLAMAR (cejas arriba: sí o no)"],
+  ["frase_LA_AMBULANCIA_YA_VIENE","La ambulancia ya viene.","",0,"Urgente",1,"AMBULANCIA · VENIR"],
+  ["frase_DONDE_LE_DUELE","¿Dónde le duele?","",0,"Salud",1,"TU · DOLOR · DÓNDE (cejas abajo: pregunta abierta)"],
+  ["frase_CUANDO_EMPEZO_EL_DOLOR","¿Cuándo empezó el dolor?","",0,"Salud",1,"DOLOR · EMPEZAR · CUÁNDO (cejas abajo: pregunta abierta)"],
+  ["frase_TIENE_ALERGIA_A_UNA_MEDICINA","¿Tiene alergia a una medicina?","",0,"Salud",1,"TU · MEDICINA · ALERGIA · TENER (cejas arriba: sí o no)"],
+  ["frase_TOMA_ALGUNA_MEDICINA","¿Toma alguna medicina?","",0,"Salud",1,"TU · MEDICINA · TENER (cejas arriba: sí o no)"],
+  ["frase_TIENE_FIEBRE","¿Tiene fiebre?","",0,"Salud",1,"TU · FIEBRE · TENER (cejas arriba: sí o no)"],
+  ["frase_ESTA_EMBARAZADA","¿Está embarazada?","",0,"Salud",1,"TU · EMBARAZADA (cejas arriba: sí o no)"],
+  ["frase_ESPERE_EL_DOCTOR_YA_VIENE","Espere. El doctor ya viene.","",0,"Salud",1,"TU · ESPERAR · DOCTOR · VENIR"],
+  ["frase_TRANQUILO_ESTA_BIEN","Tranquilo, está bien.","",0,"Salud",1,"TRANQUILO · BIEN"],
+  ["frase_CUAL_ES_SU_NOMBRE","¿Cuál es su nombre?","",0,"Salud",1,"TU · NOMBRE · CÓMO (cejas abajo: pregunta abierta)"],
+  ["frase_TIENE_DOLOR","¿Tiene dolor?","",0,"Salud",1,"TU · DOLOR · TENER (cejas arriba: sí o no)"],
+  ["frase_LE_CUESTA_RESPIRAR","¿Le cuesta respirar?","",0,"Salud",1,"TU · RESPIRAR · DIFÍCIL (cejas arriba: sí o no)"],
+  ["frase_QUE_LE_PASO","¿Qué le pasó?","",0,"Salud",1,"TU · QUÉ PASÓ (cejas abajo: pregunta abierta)"],
+  ["frase_QUIERE_UN_INTERPRETE","¿Quiere un intérprete?","",0,"Salud",1,"TU · INTÉRPRETE · QUERER (cejas arriba: sí o no)"],
+  ["frase_EL_DOCTOR_YA_VIENE","El doctor ya viene.","",0,"Salud",1,"DOCTOR · VENIR"],
+  ["frase_HOLA_COMO_ESTA","Hola, ¿cómo está?","",0,"Hablar",1,"HOLA · CÓMO ESTAS (cejas abajo: pregunta abierta)"],
+  ["frase_NECESITA_AYUDA","¿Necesita ayuda?","",0,"Hablar",1,"TU · AYUDAR · NECESITAR (cejas arriba: sí o no)"],
+  ["frase_ESPERE_POR_FAVOR","Espere, por favor.","",0,"Hablar",1,"ESPERAR · POR FAVOR"],
+  ["frase_SIENTESE_POR_FAVOR","Siéntese, por favor.","",0,"Hablar",1,"SENTARSE · POR FAVOR"],
+  ["frase_NO_ENTIENDO_ESCRIBALO_POR_FAVOR","No entiendo. Escríbalo, por favor.","",0,"Hablar",1,"YO · ENTENDER · NO · TU · ESCRIBIR · POR FAVOR"],
+  ["frase_OTRA_VEZ_POR_FAVOR_MAS_DESPACIO","Otra vez, por favor. Más despacio.","",0,"Hablar",1,"OTRA VEZ · DESPACIO · POR FAVOR"],
+  ["frase_VOY_A_LLAMAR_A_UN_INTERPRETE","Voy a llamar a un intérprete.","",0,"Hablar",1,"YO · INTÉRPRETE · LLAMAR"],
+  ["frase_VENGA_SIGAME","Venga, sígame.","",0,"Hablar",1,"TU · VENIR · YO · SEGUIR"],
+  ["frase_MUCHAS_GRACIAS","Muchas gracias.","",0,"Hablar",1,"GRACIAS"],
+  ["frase_TRAE_SU_IDENTIDAD","¿Trae su identidad?","",0,"Trámites",1,"TUYO · IDENTIDAD · TRAER (cejas arriba: sí o no)"],
+  ["frase_FIRME_AQUI_POR_FAVOR","Firme aquí, por favor.","",0,"Trámites",1,"TUYO · FIRMA · AQUÍ · POR FAVOR"],
+  ["frase_QUE_BUSCA","¿Qué busca?","",0,"Trámites",1,"TU · BUSCAR · QUÉ (cejas abajo: pregunta abierta)"],
+  ["frase_PAGUE_AQUI_POR_FAVOR","Pague aquí, por favor.","",0,"Trámites",1,"PAGAR · AQUÍ · POR FAVOR"],
+  ["frase_HAGA_LA_FILA_POR_FAVOR","Haga la fila, por favor.","",0,"Trámites",1,"FILA · ESPERAR · POR FAVOR"],
+  ["frase_NO_HAY","No hay.","",0,"Trámites",1,"NO HAY"],
+  ["frase_VENGA_MANANA_POR_FAVOR","Venga mañana, por favor.","",0,"Trámites",1,"TU · MAÑANA · VENIR · POR FAVOR"],
+  ["frase_YA_TERMINAMOS_GRACIAS","Ya terminamos. Gracias.","",0,"Trámites",1,"YA · TERMINAR · GRACIAS"]
+];
+const esFrase = i => /^frase_/.test(i);
 const repes = {};
 CAT.forEach(c => { const n = norm(c[1]).replace(/ \d+$/, ''); (repes[n] = repes[n] || []).push(c[0]); });
 let est = {}, enlace = '', filtro = 'faltan', tope = 60, actual = null, archivo = null, url = '', ocupado = false;
 
-const todas = () => { const hay = new Set(CAT.map(c => c[0])); return CAT.concat(Object.keys(est).filter(i => !hay.has(i)).map(i => [i, est[i][3] || i, '', 0, 'seña nueva', 1, ''])); };
+const todas = () => { if (filtro === 'frases') return FRASES; const hay = new Set(CAT.map(c => c[0])); return CAT.concat(Object.keys(est).filter(i => !hay.has(i) && !esFrase(i)).map(i => [i, est[i][3] || i, '', 0, 'seña nueva', 1, ''])); };
 const estadoDe = i => (est[i] || [0, ''])[1];
 const texto = i => ({ a: 'Avatar listo', r: 'Hay que repetirla', v: (est[i] || [0])[0] === 1 ? '1 video' : (est[i] || [0])[0] + ' videos' }[estadoDe(i)] || '');
 const laGraba = i => { const q = (est[i] || [])[4]; return q && i !== apartada ? q : ''; };
@@ -160,7 +211,7 @@ function pintar() {
   const listas = l.filter(c => estadoDe(c[0]) === 'a').length, rec = l.filter(c => estadoDe(c[0]) === 'v').length;
   $('cuantas').textContent = `${listas} con avatar, ${rec} con video recibido, ${l.length - listas - rec} por grabar`;
   $('barra').style.width = 100 * (listas + rec) / l.length + '%';
-  let v = l.filter(c => q ? norm(c[1]).includes(q) : filtro === 'faltan' ? !estadoDe(c[0]) : estadoDe(c[0]) === filtro);
+  let v = l.filter(c => q ? norm(c[1]).includes(q) : filtro === 'frases' ? true : filtro === 'faltan' ? !estadoDe(c[0]) : estadoDe(c[0]) === filtro);
   if (q) v.sort((a, b) => norm(b[1]).startsWith(q) - norm(a[1]).startsWith(q));
   $('lista').replaceChildren(...v.slice(0, tope).map(c => {
     const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('span'), m = document.createElement('small'), e = document.createElement('em');
@@ -170,12 +221,16 @@ function pintar() {
   }));
   if (!v.length) { const li = document.createElement('li'); li.className = 'suave'; li.textContent = q ? 'No está. Puedes agregarla abajo.' : filtro === 'r' ? 'No hay señas por repetir.' : filtro === 'a' ? 'Todavía no hay avatares listos.' : 'No falta ninguna.'; $('lista').append(li); }
   $('mas').hidden = v.length <= tope;
+  $('nueva').hidden = filtro === 'frases'; $('seguidas').hidden = filtro !== 'frases' || !FRASES.some(c => ['', 'r'].includes(estadoDe(c[0])));
 }
 async function cargar() { try { est = await gs('estados'); } catch (e) { $('cuantas').textContent = /no válido/.test(e.message) ? 'Este enlace no es válido. Pide el enlace completo a quien te invitó.' : 'No se pudo conectar. Recarga la página.'; return; } pintar();
+  if (ABRIR === 'frases') { $('bFrases').click(); return; }
+  if (ABRIR && esFrase(ABRIR)) { $('bFrases').click(); const c = FRASES.find(x => x[0] === ABRIR); if (c && !$('d').open) abrir(c); return; }
   if (ABRIR === 'nueva') { if (!$('d').open) abrir(null); return; }
   if (ABRIR && !$('d').open) { const c = todas().find(x => x[0] === ABRIR || norm(x[1]) === norm(ABRIR)); if (c) abrir(c); else { $('buscar').value = ABRIR; pintar(); abrir(null); } } }
 
 // ---------- Apartar la seña mientras se graba ----------
+let permisoFrases = false; // el permiso dado vale para las demás frases de esta visita
 let apartada = '', latido = 0, insistio = '';
 function cual() { // [id, palabra] de lo que se va a grabar
   if (actual) return [actual[0], actual[1]];
@@ -219,6 +274,10 @@ function abrir(c) {
       .catch(() => { if (actual === c) $('dn').textContent = 'No se pudo cargar el avatar.'; });
   }
   $('quien').value = lee('quien');
+  const fr = !!c && esFrase(c[0]); $('pasosFrase').hidden = $('guion').hidden = !fr; $('pasosSena').hidden = fr; $('youtube').hidden = fr;
+  $('guion').textContent = fr ? c[6].replace(/ \(.*/, '') : '';
+  if (fr && e !== 'a') $('dn').textContent = 'Orden de la app: ' + c[6] + '. Si tú la dices de otra manera, hazla a tu manera.';
+  if (fr && permisoFrases) $('permiso').checked = true;
   if (!$('d').open) $('d').showModal();
   $('d').scrollTop = 0;
 }
@@ -235,7 +294,7 @@ function usar(f) {
   archivo = f; url = URL.createObjectURL(f);
   const v = $('previa');
   $('ePrevia').hidden = true;
-  v.onloadedmetadata = () => { if (v.duration > 20 && isFinite(v.duration)) { soltar(); falla('El video dura más de 20 segundos. Graba solo una seña.'); } };
+  v.onloadedmetadata = () => { if (v.duration > 20 && isFinite(v.duration)) { soltar(); falla('El video dura más de 20 segundos. Graba solo una seña o una frase.'); } };
   v.onerror = () => { if (archivo) { $('ePrevia').textContent = 'Tu navegador no puede mostrarlo, pero sí se puede enviar.'; $('ePrevia').hidden = false; } };
   v.src = url; $('envio').hidden = false; $('grabar').textContent = 'Grabar otra vez'; $('grabar').classList.remove('pri');
   $('envio').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -249,7 +308,7 @@ async function enviar() {
   const corte = enlace ? tramo() : null; if (enlace && !corte) return;
   if (!$('quien').value.trim()) { falla('Escribe tu nombre.'); $('quien').focus(); return; }
   if (!$('permiso').checked) { falla('Marca la casilla del permiso para poder enviarlo.'); return; }
-  guarda('quien', $('quien').value.trim());
+  guarda('quien', $('quien').value.trim()); if (esFrase(i)) permisoFrases = true;
   ocupado = true; $('hacer').hidden = true; $('subiendo').hidden = false; avance(0);
   try {
     if (enlace) { $('pct').textContent = 'Enviando el enlace…'; await gs('enviarEnlace', { i, p, quien: $('quien').value.trim(), permiso: true, yt: enlace, ini: corte[0], fin: corte[1] }); avance(100); }
@@ -301,7 +360,7 @@ function tramo() {
   if (m) { falla(m); return null; }
   return [a, yDura ? Math.min(b, yDura) : b];
 }
-function cerrarYt() { enlace = ''; yDura = yAhora = 0; clearInterval(yLatido); $('yMarco').removeAttribute('src'); $('pYt').hidden = $('yCorte').hidden = true; $('youtube').hidden = false; $('yUrl').value = $('yIni').value = $('yFin').value = ''; $('tPermiso').textContent = PERMISO; $('permiso').checked = false; }
+function cerrarYt() { enlace = ''; yDura = yAhora = 0; clearInterval(yLatido); $('yMarco').removeAttribute('src'); $('pYt').hidden = $('yCorte').hidden = true; $('youtube').hidden = !!actual && esFrase(actual[0]); $('yUrl').value = $('yIni').value = $('yFin').value = ''; $('tPermiso').textContent = PERMISO; $('permiso').checked = permisoFrases && !!actual && esFrase(actual[0]); }
 $('youtube').onclick = () => { $('error').hidden = true; if (!cual()) return; soltar(); $('pYt').hidden = false; $('youtube').hidden = true; $('yUrl').focus(); };
 $('yUrl').oninput = () => {
   $('error').hidden = true; const t = $('yUrl').value, y = idYoutube(t);
@@ -317,7 +376,7 @@ $('yVer').onclick = () => { $('error').hidden = true; const c = tramo(); if (c) 
 
 // ---------- Grabar aquí mismo ----------
 let flujo = null, grabadora = null, pasoCam = 0;
-const MAX_S = 10, pausa = ms => new Promise(r => setTimeout(r, ms));
+const maxS = () => actual && esFrase(actual[0]) ? 18 : 10, pausa = ms => new Promise(r => setTimeout(r, ms));
 function cerrarCamara() {
   pasoCam++;
   if (grabadora && grabadora.state !== 'inactive') { grabadora.onstop = null; grabadora.stop(); }
@@ -331,7 +390,7 @@ async function abrirCamara() {
   if (!navigator.mediaDevices || !window.MediaRecorder) { $('fCam').click(); return; }
   const mio = ++pasoCam;
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: actual && esFrase(actual[0]) ? 60 : 30 } } });
     if (mio !== pasoCam || !$('d').open) { s.getTracks().forEach(t => t.stop()); return; }
     flujo = s;
     s.getVideoTracks()[0].onended = () => { if (flujo === s && !(grabadora && grabadora.state === 'recording')) { cerrarCamara(); falla('La cámara se desconectó. Prueba otra vez.'); } };
@@ -349,7 +408,7 @@ async function abrirCamara() {
 async function empezar() {
   if (grabadora) { grabadora.stop(); return; }
   const mio = pasoCam; $('empezar').disabled = true;
-  for (const n of [3, 2, 1]) { $('cuenta3').textContent = n; await pausa(1000); if (mio !== pasoCam) return; }
+  for (const n of actual && esFrase(actual[0]) ? [5, 4, 3, 2, 1] : [3, 2, 1]) { $('cuenta3').textContent = n; await pausa(1000); if (mio !== pasoCam) return; }
   $('cuenta3').textContent = '';
   const tipo = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(x => MediaRecorder.isTypeSupported(x));
   const partes = [];
@@ -368,7 +427,7 @@ async function empezar() {
   $('rec').hidden = false; $('seg').textContent = 0; $('empezar').textContent = 'Terminar'; $('empezar').disabled = false;
   reloj = setInterval(() => {
     if (g.state === 'inactive') { clearInterval(reloj); return; }
-    const s = (Date.now() - t0) / 1000; $('seg').textContent = Math.floor(s); if (s >= MAX_S) g.stop();
+    const s = (Date.now() - t0) / 1000; $('seg').textContent = Math.floor(s); if (s >= maxS()) g.stop();
   }, 200);
 }
 $('empezar').onclick = empezar; $('sinCam').onclick = cerrarCamara;
@@ -381,7 +440,9 @@ $('grabar').onclick = async () => {
 $('permiso').onchange = () => { $('error').hidden = true; }; $('fCam').onchange = $('fGal').onchange = elegido; $('enviar').onclick = enviar;
 $('cerrar').onclick = $('fin').onclick = cerrar; $('d').addEventListener('cancel', e => { if (ocupado) e.preventDefault(); });
 $('d').addEventListener('close', () => { liberar(); soltar(); });
-$('sig').onclick = () => { const s = todas().find(c => !estadoDe(c[0]) && !laGraba(c[0])); s ? abrir(s) : cerrar(); };
+const siguiente = () => todas().find(c => (filtro === 'frases' ? ['', 'r'].includes(estadoDe(c[0])) : !estadoDe(c[0])) && !laGraba(c[0]));
+$('seguidas').onclick = () => { const s = siguiente(); if (s) abrir(s); };
+$('sig').onclick = () => { const s = siguiente(); s ? abrir(s) : cerrar(); };
 $('nueva').onclick = () => abrir(null);
 $('buscar').oninput = () => { tope = 60; pintar(); }; $('mas').onclick = () => { tope += 60; pintar(); };
 document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filtro = b.dataset.f; tope = 60; $('buscar').value = ''; document.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); pintar(); });
